@@ -67,8 +67,15 @@ class SegmenterLoadJob(QThread):
         self.segmenter = segmenter
 
     def run(self):
+        def report(line):
+            if self.isInterruptionRequested():  # raising here is what stops a download when the window closes
+                raise InterruptedError("cancelled")
+            self.progress.emit(line)
+
         try:
-            self.segmenter.progress = self.progress.emit
+            self.segmenter.progress = report
             self.segmenter.warm()
         except Exception as exc:
             self.failed.emit(str(exc))
+        finally:
+            self.segmenter.progress = None  # this job is deleted once it finishes

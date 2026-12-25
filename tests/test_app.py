@@ -1315,3 +1315,18 @@ def test_a_click_while_sam2_loads_does_not_wait_for_it(app):
     assert view.points == [] and "still loading" in window.statusBar().currentMessage()
     segmenter.release.set()
     pump(app, lambda: window.model_job is None)
+
+
+def test_closing_stops_a_sam2_download(app):
+    class Downloading(SlowSegmenter):
+        def load(self):
+            while True:  # only the progress report can end this, as in download_checkpoint
+                self.progress("Downloading SAM2 checkpoint... 1%")
+                time.sleep(.001)
+
+    segmenter = Downloading()
+    window, view = ready_window(segmenter)
+    window.set_selecting(True)
+    assert window.close() is False
+    pump(app, lambda: window.model_job is None and not window.isVisible())
+    assert segmenter.progress is None
