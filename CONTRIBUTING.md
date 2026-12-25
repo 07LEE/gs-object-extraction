@@ -21,6 +21,8 @@ pip install -e ".[dev,gui,images]"
 pytest
 ```
 
+The build check has no GPU and skips the rendering and lifting tests. Before tagging a release, run them on a CUDA machine with GS_OBJECT_EXTRACTION_TEST_CUDA=1 set.
+
 Set QT_QPA_PLATFORM=offscreen when there is no display. Say in the pull request what you ran and, for a change to the viewer or to extraction, what scene you checked it on.
 
 ## Commit messages and pull request titles
