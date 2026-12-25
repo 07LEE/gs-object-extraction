@@ -47,7 +47,8 @@ class ExportDialog(QDialog):
         self.compression_box = QComboBox()
         self.compression_box.addItems(COMPRESSION)
         self.compression_box.setToolTip("Higher compression makes a smaller file but drops how colour shifts with the viewing direction, "
-                                        "so shine and reflections fade. None keeps everything.")
+                                        "so shine and reflections fade. None keeps everything. "
+                                        "Graphdeco's own tools open a compressed file only with a matching --sh_degree.")
         self.upright_box.setChecked(options.upright)
         self.ground_box.setChecked(options.ground)
         self.compression_box.setCurrentIndex(3 - options.sh_degree)

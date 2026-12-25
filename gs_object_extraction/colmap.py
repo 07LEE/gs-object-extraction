@@ -3,8 +3,6 @@
 Only undistorted pinhole models are supported. COLMAP places the upper-left
 pixel centre at (0.5, 0.5); this package and Graphdeco place it at (0, 0), so the
 principal point moves by half a pixel after any resize to the render size.
-Graphdeco training ignores the principal point and assumes the image centre;
-``principal_point_offset`` exposes how far a camera is from that assumption.
 """
 
 from dataclasses import dataclass
@@ -91,12 +89,6 @@ def qvec_to_rotation(qvec):
     return np.array([[1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y)],
                      [2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x)],
                      [2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)]])
-
-
-def principal_point_offset(camera):
-    """Principal point minus image centre, in COLMAP pixels."""
-    cx, cy = camera.principal
-    return cx - camera.width / 2, cy - camera.height / 2
 
 
 def camera_from_colmap(camera, image, width=None, height=None):

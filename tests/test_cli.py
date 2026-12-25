@@ -1,3 +1,5 @@
+import importlib.util
+from pathlib import Path
 import json
 from types import SimpleNamespace
 import numpy as np
@@ -162,3 +164,16 @@ def test_off_threshold_reaches_pruning_and_is_recorded(fake_scene, tmp_path):
     assert summary["options"]["off_threshold"] == .9
     # the junk Gaussian spills two thirds off-mask, which this limit tolerates
     assert summary["scores"]["cleaned"]["gaussians"] == summary["scores"]["selected"]["gaussians"] == 3
+
+
+def test_the_batch_script_goes_past_a_scene_it_cannot_score(tmp_path, monkeypatch, capsys):
+    path = Path(__file__).resolve().parents[1] / "scripts" / "extract_360usid.py"
+    spec = importlib.util.spec_from_file_location("extract_360usid", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    for folder in ("gs/a", "360-USID/a"):
+        (tmp_path / folder).mkdir(parents=True)
+    monkeypatch.setattr(script, "extract_scene", lambda *args: {"scores": None})
+    monkeypatch.setattr("sys.argv", ["x", "--data-root", str(tmp_path), "--output", str(tmp_path / "out")])
+    script.main()
+    assert "a: not scored" in capsys.readouterr().out and (tmp_path / "out" / "summary.json").exists()

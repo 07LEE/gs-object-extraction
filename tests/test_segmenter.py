@@ -207,3 +207,17 @@ def test_a_failed_download_leaves_no_file_and_says_why(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError, match="no network"):
         seg.load()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_download_cut_short_leaves_no_checkpoint(tmp_path, monkeypatch):
+    import io
+    from gs_object_extraction.app.segmenter import download_checkpoint
+
+    class Cut(io.BytesIO):
+        headers = {"Content-Length": "1000"}
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: Cut(b"0123456789"))
+    target = tmp_path / "sam2.1_hiera_tiny.pt"
+    with pytest.raises(OSError, match="10 of 1000"):
+        download_checkpoint(target)
+    assert not list(tmp_path.iterdir())

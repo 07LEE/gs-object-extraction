@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
         self._kept = None  # the open work, set aside while a new scene goes up
         self.model_job = None
         self._close_pending = False
+        self._unsaved = False  # views or a result that no export holds yet
         self._extracted = None  # the object as extraction left it, before anything was deleted by hand
         self._deleted = []  # the object before each deletion, newest last
         self._refine_index = None
@@ -75,6 +76,7 @@ class MainWindow(QMainWindow):
         self.viewport.prompts_changed.connect(self.update_prompt_state)
         self.viewport.select_requested.connect(self.pick_region)
         self.viewport.add_requested.connect(self.add_view)
+        self.viewport.model_needed.connect(self.wait_for_segmenter)
         self.preview_box = Choice(self.viewport.object_button, ("Scene", "Object only"))  # the two on-screen toggles, read like combo boxes
         self.preview_box.currentIndexChanged.connect(self.update_preview)
         self.background_box = Choice(self.viewport.background_button, ("White", "Black"))
@@ -124,6 +126,14 @@ class MainWindow(QMainWindow):
     def _extracting(self):
         """Extracting or refining: the object is being worked on, so it must not change under the job."""
         return self.extraction_job is not None or self.refine_job is not None
+
+    def _confirm(self, question):
+        return QMessageBox.question(self, TITLE, question, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+    def _keep_hand_work(self):
+        """True when something deleted or refined by hand is about to go and the user wants to keep it."""
+        by_hand = self.stages is not None and (self._refined is not None or not np.array_equal(self.stages["cleaned"], self._extracted))
+        return by_hand and not self._confirm("This discards what you deleted and refined by hand. Continue?")
 
     def _working(self):
         return self._extracting() or self.auto_job is not None
@@ -317,6 +327,8 @@ class MainWindow(QMainWindow):
         """Start loading in the background; the scene is replaced only once it is read."""
         if self._extracting() or self.load_job is not None:
             return False
+        if self._unsaved and not self._confirm("The object has not been exported. Discard it and open another file?"):
+            return False
         self._shown_file = (self.file_label.text(), self.file_label.toolTip())  # what a failed read puts back
         self.file_label.setText(Path(path).name)
         self.file_label.setToolTip(str(path))
@@ -378,6 +390,7 @@ class MainWindow(QMainWindow):
 
     def scene_loaded(self, scene, renderer, up, orbit):
         self._kept = None
+        self._unsaved = False
         self.scene = scene
         self.source_path = Path(self.load_job.path).resolve()
         save_folder(self.settings, self.source_path.parent)
@@ -463,6 +476,10 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Loading SAM2...")
         job.start()
 
+    def wait_for_segmenter(self):
+        self.load_segmenter()  # again, if the last attempt failed
+        self.statusBar().showMessage("SAM2 is still loading. Click again when it is ready")
+
     def segmenter_load_finished(self):
         job, self.model_job = self.model_job, None
         job.deleteLater()
@@ -524,6 +541,9 @@ class MainWindow(QMainWindow):
         if (self._extracting() or view.active is not None or view.kept or 1 not in view.labels
                 or view.mask is None or not view.mask.any()):
             return
+        if self._keep_hand_work():
+            return
+        self._unsaved = True
         editing = next((i for i, marked in enumerate(self.views) if marked is view.editing), None)
         if editing is not None:
             marked = MaskedView(view.camera, view.mask.copy(), tuple(view.points), tuple(view.labels))  # the camera of the frame it was corrected on
@@ -580,7 +600,8 @@ class MainWindow(QMainWindow):
         if self._extracting():
             return
         row = self.view_list.currentRow()
-        if 0 <= row < len(self.views):
+        if 0 <= row < len(self.views) and not self._keep_hand_work():
+            self._unsaved = True
             reviewing = self.viewport.reviewing  # asked before anything is invalidated, which puts a plain frame back
             was_shown = reviewing is not None and reviewing[0] is self.views[row]
             self.invalidate_result()
@@ -759,7 +780,7 @@ class MainWindow(QMainWindow):
 
     def start_auto_mark(self):
         """Mark a ring of views around the object, using the views marked so far to find it."""
-        if self._working() or not self.views or self.scene_renderer is None:
+        if self._working() or not self.views or self.scene_renderer is None or self._keep_hand_work():
             return
         self.set_selecting(False)
         self.viewport.clear_prompts()
@@ -795,6 +816,7 @@ class MainWindow(QMainWindow):
             self._auto.add(id(view))
             self.view_list.addItem(self._label(len(self.views) - 1, view))
         if marked:
+            self._unsaved = True
             self.invalidate_result()
         missed = f", {skipped} view(s) could not be marked" if skipped else ""
         missed += f", {sum(view.suspect for view in marked)} to check" if any(view.suspect for view in marked) else ""
@@ -818,7 +840,7 @@ class MainWindow(QMainWindow):
             self.close()
 
     def start_extraction(self):
-        if self._extracting() or self.scene is None or self.scene_renderer is None or not self.views:
+        if self._extracting() or self.scene is None or self.scene_renderer is None or not self.views or self._keep_hand_work():
             return
         self.set_selecting(False)
         self.viewport.clear_prompts()
@@ -847,6 +869,7 @@ class MainWindow(QMainWindow):
 
     def extraction_succeeded(self, stages):
         self.stages = stages
+        self._unsaved = True
         self._refined = None
         self._extracted = stages["cleaned"]
         self._deleted.clear()
@@ -930,6 +953,7 @@ class MainWindow(QMainWindow):
         self._apply_delete(self._deleted.pop(), "Delete undone")
 
     def _apply_delete(self, cleaned, message):
+        self._unsaved = True
         self.stages = {**self.stages, "cleaned": cleaned}  # the earlier array stays as it was, for undo
         self.update_preview()  # rebuilds the object, which drops the selection
         self.show_counts()
@@ -985,6 +1009,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{stage}: {done}/{total}")
 
     def refine_succeeded(self, result):
+        self._unsaved = True
         self._refined = {"index": self._refine_index, "opacities": result["opacities"], "sh": result["sh"],
                          "scale_factors": result["scale_factors"], "before": result["before"], "after": result["after"]}
         self.preview_box.setCurrentIndex(1)  # the refit is on the object, so show the object
@@ -1010,6 +1035,7 @@ class MainWindow(QMainWindow):
     def revert_refine(self):
         if self._working() or self._refined is None:
             return
+        self._unsaved = True
         self._refined = None
         self.update_preview()
         self.show_counts()
@@ -1022,8 +1048,6 @@ class MainWindow(QMainWindow):
             job.requestInterruption()
             self.cancel_button.setEnabled(False)
             self.statusBar().showMessage("Cancelling after the current step...")
-
-    cancel_extraction = cancel_job
 
     def choose_export(self):
         if not self.export_action.isEnabled():
@@ -1064,6 +1088,7 @@ class MainWindow(QMainWindow):
         saved = self.export_options.apply(saved, self.up_vector())
         job = ExportJob(saved, path, self)
         self.export_job = job
+        self._unsaved = False  # anything changed while it is written sets this again
         job.succeeded.connect(self.export_succeeded)
         job.failed.connect(self.export_failed)
         job.finished.connect(self.export_finished)
@@ -1079,8 +1104,8 @@ class MainWindow(QMainWindow):
 
     def export_failed(self, message):
         self.statusBar().showMessage("Export failed")
-        if not self._close_pending:
-            QMessageBox.warning(self, "Cannot export object", message)
+        self._unsaved, self._close_pending = True, False  # nothing was saved, so a close that was waiting is called off
+        QMessageBox.warning(self, "Cannot export object", message)
 
     def export_finished(self):
         job, self.export_job = self.export_job, None
@@ -1092,6 +1117,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         """Let a running thread finish first: Qt cannot destroy one that is still working."""
+        if not self._close_pending and self._unsaved and not self._confirm("The object has not been exported. Quit and discard it?"):
+            event.ignore()
+            return
         if self._working():
             self._close_pending = True
             self.cancel_job()

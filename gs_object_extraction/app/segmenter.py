@@ -58,6 +58,8 @@ def download_checkpoint(checkpoint, progress=None):
                 done += len(chunk)
                 if progress and total:
                     progress(f"Downloading SAM2 checkpoint... {done * 100 // total}%")
+            if done < total:  # read() returns short, without raising, when the server closes early
+                raise OSError(f"download stopped after {done} of {total} bytes")
         partial.replace(checkpoint)
     except BaseException:
         partial.unlink(missing_ok=True)

@@ -204,32 +204,41 @@ class GsplatRenderer(Exclusive):
             weighted, alpha = self._rasterize(camera, features=z[:, None].expand(-1, 3).contiguous(), active=active)
             return (weighted[..., 0] / alpha.clamp_min(1e-6)).cpu().numpy(), alpha.cpu().numpy()
 
+    def _contributions(self, camera, labels, active):
+        """One view's N x 3 contribution sums on the GPU (inside, outside, all); the caller holds the lock."""
+        labels = validate_labels(labels, (camera.height, camera.width))
+        torch = self.torch
+        features = torch.zeros_like(self.means, requires_grad=True)
+        with torch.enable_grad():
+            image, _ = self._rasterize(camera, features=features, active=active)
+            weights = self._tensor(np.stack((labels == 1, labels == 0, np.ones_like(labels)), axis=-1))
+            grad, = torch.autograd.grad(image, features, grad_outputs=weights)
+        grad = grad.detach()
+        # One sync for two numbers, not a full N x 3 download, so a bad view fails here instead of
+        # being averaged away by the rest of a round's sum. Tiny signed rounding is permitted.
+        if not bool(torch.isfinite(grad).all()) or float(grad.min()) < -1e-5:
+            raise RuntimeError("lifting produced invalid contribution sums")
+        return grad
+
+    def _download(self, sums):
+        """Contribution sums as ``Lifted``; the caller holds the lock, since the pinned buffer is reused by the next call."""
+        # A pinned buffer transfers over PCIe noticeably faster than a fresh pageable one each call.
+        # Stays float32, as the GPU produced it: widening every view to float64 here, only for
+        # Lifted's += to widen it again, cost about a fifth of extraction's time on its own.
+        self._lifted.copy_(sums, non_blocking=True)
+        self.torch.cuda.synchronize()
+        values = self._lifted.numpy().copy()
+        np.maximum(values, 0, out=values)  # a fresh copy off the GPU, so clip it where it is
+        return Lifted(values[:, 0], values[:, 1], values[:, 2])
+
     def lift(self, camera, labels, *, active=None):
         """Contributions to label-1, label-0 and all pixels; label -1 is ignored.
 
         ``active`` renders only those Gaussians (e.g. a selection on its own), so
         inactive ones get zero and ones they hid can become visible.
         """
-        labels = validate_labels(labels, (camera.height, camera.width))
-        torch = self.torch
-        features = torch.zeros_like(self.means, requires_grad=True)
-        with self._lock, torch.enable_grad():
-            image, _ = self._rasterize(camera, features=features, active=active)
-            weights = self._tensor(np.stack((labels == 1, labels == 0, np.ones_like(labels)), axis=-1))
-            accumulated, = torch.autograd.grad(image, features, grad_outputs=weights)
-            # A pinned buffer transfers over PCIe noticeably faster than a fresh pageable one each
-            # call. It is reused by the next call, so read it into an array of its own before the
-            # lock releases: nothing else may start overwriting it until this does. Stays float32,
-            # as the GPU produced it: widening every view to float64 here, only for Lifted's +=
-            # to widen it again on accumulation, cost about a fifth of extraction's time on its own.
-            self._lifted.copy_(accumulated.detach(), non_blocking=True)
-            torch.cuda.synchronize()
-            values = self._lifted.numpy().copy()
-        # Reject numerical failures; permit tiny signed rounding only.
-        if not np.isfinite(values).all() or values.min(initial=0) < -1e-5:
-            raise RuntimeError("lifting produced invalid contribution sums")
-        np.maximum(values, 0, out=values)  # a fresh copy off the GPU, so clip it where it is
-        return Lifted(values[:, 0], values[:, 1], values[:, 2])
+        with self._lock:
+            return self._download(self._contributions(camera, labels, active))
 
     def lift_batch(self, views, *, band=0, active=None, on_view=None):
         """Sum a round's views on the GPU and download once, instead of once per view.
@@ -246,25 +255,10 @@ class GsplatRenderer(Exclusive):
         torch = self.torch
         accumulator = torch.zeros((self.n, 3), dtype=torch.float32, device="cuda")
         for camera, mask in views:
-            labels = validate_labels(band_labels(mask, band), (camera.height, camera.width))
             with self._lock:
-                features = torch.zeros_like(self.means, requires_grad=True)
-                with torch.enable_grad():
-                    image, _ = self._rasterize(camera, features=features, active=active)
-                    weights = self._tensor(np.stack((labels == 1, labels == 0, np.ones_like(labels)), axis=-1))
-                    grad, = torch.autograd.grad(image, features, grad_outputs=weights)
-                grad = grad.detach()
-                # A scalar sync per view, not a full N x 3 download, so one bad view still
-                # fails here instead of being averaged away by the rest of the round's sum.
-                if not bool(torch.isfinite(grad).all()) or float(grad.min()) < -1e-5:
-                    raise RuntimeError("lifting produced invalid contribution sums")
-                accumulator += grad
+                accumulator += self._contributions(camera, band_labels(mask, band), active)
             if on_view is not None:
                 on_view()
             self.give_way()
-        with self._lock:  # the pinned buffer is shared with ``lift``
-            self._lifted.copy_(accumulator, non_blocking=True)
-            torch.cuda.synchronize()
-            values = self._lifted.numpy().copy()
-        np.maximum(values, 0, out=values)
-        return Lifted(values[:, 0], values[:, 1], values[:, 2])
+        with self._lock:
+            return self._download(accumulator)

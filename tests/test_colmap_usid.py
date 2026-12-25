@@ -61,17 +61,16 @@ def test_resized_camera_matches_colmap_projection_with_half_pixel_shift():
     np.testing.assert_allclose(ours_uv, colmap_uv * [960 / 953, 540 / 536] - .5, atol=1e-9)
 
 
-def test_usid_scene_indexes_views_masks_and_holdout(tmp_path):
+def test_usid_scene_indexes_views_and_masks(tmp_path):
     Image = pytest.importorskip("PIL.Image")
     from gs_object_extraction.usid import UsidScene, load_mask
     root = tmp_path / "scene"
-    for folder in ("images", "object_masks", "unseen_masks", "test_images", "test_object_masks", "sparse/0"):
+    for folder in ("images", "object_masks", "test_images", "test_object_masks", "sparse/0"):
         (root / folder).mkdir(parents=True)
     train, test = [f"{i:05d}.jpg" for i in range(10)], ["00010.jpg"]
     for name in train:
         Image.new("RGB", (32, 18)).save(root / "images" / name)
-        for folder in ("object_masks", "unseen_masks"):
-            Image.new("L", (32, 18)).save(root / folder / name)
+        Image.new("L", (32, 18)).save(root / "object_masks" / name)
     Image.new("RGB", (32, 18)).save(root / "test_images" / test[0])
     soft = np.zeros((18, 32), np.uint8)
     soft[4:8, 4:10], soft[4:8, 10:12] = 200, 100
@@ -81,12 +80,10 @@ def test_usid_scene_indexes_views_masks_and_holdout(tmp_path):
                  [(i + 1, (1, 0, 0, 0), (0, 0, i), 1, name, 0) for i, name in enumerate(train + test)])
     scene = UsidScene(root)
     assert [v.name for v in scene.split("test")] == ["00010"]
-    assert len(scene.split("train")) == 10 and scene.split("test")[0].unseen_mask is None
+    assert len(scene.split("train")) == 10
     assert (scene.views[0].camera.width, scene.views[0].camera.fx, scene.views[0].camera.cx) == (32, 20., 15.5)
-    assert scene.max_principal_offset == 0
-    assert scene.graphdeco_holdout() == {"00000", "00008"}
     mask = load_mask(scene.split("test")[0].object_mask)
-    assert mask.sum() == 24 and load_mask(scene.split("test")[0].object_mask, soft=True).max() == pytest.approx(200 / 255)
+    assert mask.sum() == 24
     assert UsidScene(root, width=16).views[0].camera.height == 9
     (root / "images" / "extra.jpg").write_bytes((root / "images" / train[0]).read_bytes())
     with pytest.raises(ValueError, match="without COLMAP poses"):

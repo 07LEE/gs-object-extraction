@@ -41,6 +41,9 @@ def main():
             continue
         s = extract_scene(args.data_root / "360-USID" / name, args.data_root / "gs" / name, args.output / name)
         summaries[name] = s
+        if s["scores"] is None:
+            print(f"{name}: not scored, no held-out view shows the object", flush=True)
+            continue
         a, b = s["scores"]["selected"], s["scores"]["cleaned"]
         print(f"{name}: n {a['gaussians']} -> {b['gaussians']} | dirt {a['dirt']:.4f} -> {b['dirt']:.4f} | "
               f"missing {a['missing']:.4f} -> {b['missing']:.4f}", flush=True)
