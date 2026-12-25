@@ -1,7 +1,6 @@
 """360-USID scene index: cameras and masks for evaluation, never photos for selection.
 
-A scene registers with-object training photos (``images/``, ``object_masks/``,
-``unseen_masks/``) and object-removed test photos (``test_images/``,
+A scene registers with-object training photos (``images/``, ``object_masks/``) and object-removed test photos (``test_images/``,
 ``test_object_masks/``) in one COLMAP model. Per the dataset README the test
 object masks are rendered by Masked-GS, not hand-annotated. Photos are exposed
 only as paths: the evaluator may read them, the selection process must not.
@@ -10,7 +9,7 @@ only as paths: the evaluator may read them, the selection process must not.
 from dataclasses import dataclass
 from pathlib import Path
 import numpy as np
-from .colmap import camera_from_colmap, principal_point_offset, read_cameras_binary, read_images_binary
+from .colmap import camera_from_colmap, read_cameras_binary, read_images_binary
 from .camera import Camera
 
 
@@ -21,17 +20,16 @@ class UsidView:
     camera: Camera
     photo: Path
     object_mask: Path
-    unseen_mask: Path | None
 
 
-def load_mask(path, *, soft=False):
-    """Boolean mask at >= 128 of 255 (JPEG masks carry compression noise), or [0, 1] floats."""
+def load_mask(path):
+    """Boolean mask at >= 128 of 255 (JPEG masks carry compression noise)."""
     try:
         from PIL import Image
     except ImportError as exc:
         raise RuntimeError("reading 360-USID masks needs Pillow (pip install -e '.[images]')") from exc
     values = np.asarray(Image.open(path).convert("L"))
-    return values / 255 if soft else values >= 128
+    return values >= 128
 
 
 def _image_size(path):
@@ -63,15 +61,7 @@ class UsidScene:
                 stem = Path(name).stem
                 self.views.append(UsidView(
                     stem, split, camera_from_colmap(cameras[image.camera_id], image, w, h), photo,
-                    self.root / ("object_masks/" + name if split == "train" else f"test_object_masks/{stem}.png"),
-                    self.root / "unseen_masks" / name if split == "train" else None))
-        offsets = [principal_point_offset(cameras[images[n].camera_id]) for n in train + test]
-        self.max_principal_offset = float(np.abs(offsets).max())
+                    self.root / ("object_masks/" + name if split == "train" else f"test_object_masks/{stem}.png")))
 
     def split(self, name):
         return [view for view in self.views if view.split == name]
-
-    def graphdeco_holdout(self, llffhold=8):
-        """Training views Graphdeco ``--eval`` held out: every llffhold-th sorted name."""
-        names = sorted(view.name for view in self.split("train"))
-        return set(names[::llffhold])

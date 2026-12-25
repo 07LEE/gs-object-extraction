@@ -1049,8 +1049,6 @@ class MainWindow(QMainWindow):
             self.cancel_button.setEnabled(False)
             self.statusBar().showMessage("Cancelling after the current step...")
 
-    cancel_extraction = cancel_job
-
     def choose_export(self):
         if not self.export_action.isEnabled():
             return

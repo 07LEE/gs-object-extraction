@@ -157,7 +157,7 @@ def make_window(app, tmp_path, dialogs):
     # A failed assertion must never leave a live QThread owned by a lost window.
     for window, renderer in windows:
         renderer.release.set()
-        window.cancel_extraction()
+        window.cancel_job()
         wait_until(app, lambda: window.extraction_job is None)
         wait_until(app, lambda: window.export_job is None)
         window.close()
@@ -457,7 +457,7 @@ def test_extracting_locks_the_inputs_but_leaves_the_view_to_look_at(app, make_wi
     drag(window.viewport, (60, 40), (90, 40), Qt.LeftButton, Qt.AltModifier)  # Alt + left orbits
     assert not np.array_equal(window.viewport.orbit.eye, original_eye)
     assert len(renderer.image_calls) == frame_count
-    window.cancel_extraction()
+    window.cancel_job()
     assert not window.cancel_button.isEnabled()
     renderer.release.set()
     wait_until(app, lambda: window.extraction_job is None)
