@@ -171,6 +171,7 @@ class Viewport(QWidget):
     render_failed = Signal(str)
     prompts_changed = Signal()
     failed = Signal(str)
+    model_needed = Signal()  # a click before SAM2 is built: it is loaded in the background, not under this click
     add_requested = Signal()  # Space over the view: the mask on screen is the one to keep
     select_requested = Signal(float, float, float, float, int)  # a box in the frame's own pixels; 0 replaces, 1 adds to, 2 takes from the selection
 
@@ -498,6 +499,9 @@ class Viewport(QWidget):
         Each point is held on the surface it hit, so it stays there as the camera moves.
         """
         if self.suspended or self.active is not None or self.pixels is None or self.camera is None or self.segmenter is None:
+            return
+        if not getattr(self.segmenter, "loaded", True):  # building it here would freeze the window for the whole download
+            self.model_needed.emit()
             return
         before = (self.reviewing, self.editing, list(self._anchors), self.kept)
         depth = self._depth_under()

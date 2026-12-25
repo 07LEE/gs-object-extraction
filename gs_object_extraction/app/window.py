@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         self.viewport.prompts_changed.connect(self.update_prompt_state)
         self.viewport.select_requested.connect(self.pick_region)
         self.viewport.add_requested.connect(self.add_view)
+        self.viewport.model_needed.connect(self.wait_for_segmenter)
         self.preview_box = Choice(self.viewport.object_button, ("Scene", "Object only"))  # the two on-screen toggles, read like combo boxes
         self.preview_box.currentIndexChanged.connect(self.update_preview)
         self.background_box = Choice(self.viewport.background_button, ("White", "Black"))
@@ -462,6 +463,10 @@ class MainWindow(QMainWindow):
         job.finished.connect(self.segmenter_load_finished)
         self.statusBar().showMessage("Loading SAM2...")
         job.start()
+
+    def wait_for_segmenter(self):
+        self.load_segmenter()  # again, if the last attempt failed
+        self.statusBar().showMessage("SAM2 is still loading. Click again when it is ready")
 
     def segmenter_load_finished(self):
         job, self.model_job = self.model_job, None

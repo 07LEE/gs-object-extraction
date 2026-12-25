@@ -279,6 +279,7 @@ def test_real_sam2_click_marks_the_rendered_blob(app, tmp_path):
     view.view_changed()
     view.render_now()
     window.select_action.trigger()
+    pump(app, lambda: window.model_job is None, timeout=120)  # a click before SAM2 is loaded is ignored
     click(view, view.width() / 2, view.height() / 2, Qt.LeftButton)
     assert view.mask is not None and view.mask[view.camera.height // 2, view.camera.width // 2]
     assert view.mask.mean() < .6  # the blob, not the whole frame
@@ -1304,3 +1305,13 @@ def test_the_focus_being_lost_stops_a_walk_that_would_never_see_the_key_let_go()
     view.focusOutEvent(QFocusEvent(QEvent.FocusOut))
     assert not view._flying and not view._fly_keys and not view._fly_timer.isActive()
     release_right(view)
+
+
+def test_a_click_while_sam2_loads_does_not_wait_for_it(app):
+    segmenter = SlowSegmenter()
+    window, view = ready_window(segmenter)
+    window.set_selecting(True)
+    click(view, 100, 80, Qt.LeftButton)  # would hang here if the click waited for the model
+    assert view.points == [] and "still loading" in window.statusBar().currentMessage()
+    segmenter.release.set()
+    pump(app, lambda: window.model_job is None)
