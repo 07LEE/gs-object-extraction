@@ -1185,3 +1185,20 @@ def test_export_dialog_shows_the_current_choices_and_confirms_on_the_right(app):
     buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
     assert buttons["OK"].mapTo(dialog, buttons["OK"].rect().topLeft()).x() > buttons["Cancel"].mapTo(dialog, buttons["Cancel"].rect().topLeft()).x()
     dialog.close()
+
+
+def test_hand_work_and_unexported_results_are_not_dropped_without_a_yes(app, make_window, tmp_path, monkeypatch):
+    window, _ = make_window()
+    show_object(app, window)
+    window.pick_region(*box_around(window, 0), 0)
+    window.delete_selection()
+    cleaned = window.stages["cleaned"]
+    monkeypatch.setattr(type(window), "_confirm", lambda self, question: False)
+    window.view_list.setCurrentRow(0)
+    window.remove_view()
+    window.start_extraction()
+    assert window.stages["cleaned"] is cleaned and window.views and window.extraction_job is None
+    assert not window.open_ply(tmp_path / "other.ply")
+    assert window.close() is False
+    assert export_object(app, window, tmp_path / "kept.ply")
+    assert window.close() is True  # nothing left to lose once it is on disk
